@@ -16,6 +16,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from .parse import Reject, parse_activity, scaled_int
 
+ISSUED_AT = re.compile(r"^ISSUED_AT (\S+)$", re.MULTILINE)   # optional, UTC
 RECS_BLOCK = re.compile(r"BEGIN_RECS_JSON\s*(.*?)\s*END_RECS_JSON", re.DOTALL)
 
 
@@ -75,9 +76,10 @@ def load_activity_file(conn, account_id, path):
         seen[activity] += 1
         # The key is a hash of the content, so a conflict means "already loaded".
         conn.execute(
-            """INSERT INTO fact_activity (activity_key, account_id, day, kind, symbol, qty_micro, amount_cents)
-               VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (activity_key) DO NOTHING""",
-            (activity_key(account_id, activity, seen[activity]), account_id, *activity))
+            """INSERT INTO fact_activity (activity_key, account_id, day, kind, symbol, qty_micro, amount_cents, traded_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (activity_key) DO NOTHING""",
+            (activity_key(account_id, activity, seen[activity]), account_id, *activity,
+             row.get("Time (UTC)") or None))
 
 
 def load_positions(conn, path):
@@ -103,7 +105,8 @@ def load_prices(conn, path):
 
 
 def load_audit(conn, path):
-    match = RECS_BLOCK.search(path.read_text(encoding="utf-8-sig"))
+    text = path.read_text(encoding="utf-8-sig")
+    match, issued = RECS_BLOCK.search(text), ISSUED_AT.search(text)
     if match is None:
         raise ValueError(f"{path.name}: no RECS_JSON block")
     audit = json.loads(match.group(1))
@@ -112,9 +115,10 @@ def load_audit(conn, path):
         # A rec is judged as it was first written, so a later edit must not replace it.
         # A carried-over rec keeps its first audit_day because files load in date order.
         conn.execute(
-            """INSERT INTO recommendations (rec_id, audit_day, account_id, symbol, action, size_cents)
-               VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (rec_id) DO NOTHING""",
-            (r["rec_id"], audit["audit_day"], r["account"], r["symbol"], r["action"], r.get("size_cents")))
+            """INSERT INTO recommendations (rec_id, audit_day, account_id, symbol, action, size_cents, issued_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (rec_id) DO NOTHING""",
+            (r["rec_id"], audit["audit_day"], r["account"], r["symbol"], r["action"], r.get("size_cents"),
+             issued and issued.group(1)))
         conn.execute("INSERT INTO current_advice VALUES (?, ?, ?, ?, ?, ?, ?)",
                      (r["rec_id"], audit["audit_day"], r["account"], r["symbol"], r["action"],
                       r.get("size_cents"), r.get("reason", "")))

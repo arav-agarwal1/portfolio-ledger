@@ -86,7 +86,7 @@ data/positions/*.csv           snapshot_day,account_id,symbol,quantity,loaded_at
 data/audits/*.txt              audits ending in a BEGIN_RECS_JSON ... END_RECS_JSON block
 ```
 
-The demo writes an example of every file to `build/demo`. `data/` is git-ignored. Use nicknames for accounts, because the loader refuses anything that looks like a real account number. Then:
+The demo writes an example of every file to `build/demo`. `data/` is git-ignored. Use nicknames for accounts, because the loader refuses anything that looks like a real account number. Two times are optional, both in UTC like `2026-01-05T15:00:00Z`: a `Time (UTC)` column in the activity file, and an `ISSUED_AT` line above the audit's block. With both, a trade made before the audit that day doesn't count as following it. Then:
 
 ```
 pip install yfinance

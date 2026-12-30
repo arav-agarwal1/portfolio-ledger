@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS fact_activity (
     symbol       TEXT,
     qty_micro    INTEGER NOT NULL CHECK (qty_micro >= 0),
     amount_cents INTEGER NOT NULL,   -- signed: negative means cash left the account
+    traded_at    TEXT,               -- UTC fill time; NULL when the file only has a date
     CHECK (kind NOT IN ('buy', 'sell', 'split') OR (symbol IS NOT NULL AND qty_micro > 0)),
     CHECK (kind <> 'buy'  OR amount_cents <= 0),
     CHECK (kind <> 'sell' OR amount_cents >= 0)
@@ -87,7 +88,8 @@ CREATE TABLE IF NOT EXISTS recommendations (
     account_id TEXT NOT NULL REFERENCES dim_account (account_id),
     symbol     TEXT NOT NULL,
     action     TEXT NOT NULL CHECK (action IN ('buy', 'sell', 'trim', 'hold')),
-    size_cents INTEGER CHECK (size_cents IS NULL OR size_cents >= 0)
+    size_cents INTEGER CHECK (size_cents IS NULL OR size_cents >= 0),
+    issued_at  TEXT                  -- UTC time the audit was written; NULL when not known
 );
 
 -- What the newest audit says right now. Replaced on every load, unlike the table above.
@@ -153,11 +155,23 @@ SELECT account_id, day, amount_cents FROM fact_activity WHERE kind = 'transfer';
 
 CREATE VIEW IF NOT EXISTS orders AS
 SELECT f.activity_key AS order_id, f.account_id, f.symbol, f.kind AS side, f.qty_micro,
-       ABS(f.amount_cents) AS amount_cents, 'filled' AS state, f.day AS filled_at,
+       ABS(f.amount_cents) AS amount_cents, 'filled' AS state, f.day AS filled_at, f.traded_at,
        (SELECT SUM(m.proceeds_cents - m.cost_cents) FROM fact_lot_match m
         WHERE m.sell_key = f.activity_key) AS realized_cents
 FROM fact_activity f
 WHERE f.kind IN ('buy', 'sell');
+
+-- Every order that carries out a recommendation. On the audit day itself the order has to
+-- come after the audit was written. If either time is missing, the same day counts.
+CREATE VIEW IF NOT EXISTS rec_fills AS
+SELECT r.rec_id, r.audit_day, o.filled_at
+FROM recommendations r
+JOIN orders o
+    ON o.account_id = r.account_id AND o.symbol = r.symbol
+    AND o.side = CASE WHEN r.action = 'buy' THEN 'buy' ELSE 'sell' END
+WHERE r.action <> 'hold'
+  AND (o.filled_at > r.audit_day
+       OR (o.filled_at = r.audit_day AND COALESCE(o.traded_at >= r.issued_at, 1)));
 
 CREATE VIEW IF NOT EXISTS holdings AS
 SELECT account_id, symbol, SUM(qty_micro) AS qty_micro, SUM(cost_cents) AS cost_cents

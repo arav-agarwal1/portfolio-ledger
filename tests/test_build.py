@@ -74,6 +74,23 @@ def test_current_advice_comes_from_the_newest_audit_and_shows_what_is_done(conn,
                    ("SPY", "buy", "2026-01-12", "2026-01-13")]  # KO dropped out of the newest audit
 
 
+@pytest.mark.parametrize("traded_at, issued_at, counts", [
+    ("2026-01-05T15:00:00Z", "2026-01-05T16:00:00Z", False),   # bought an hour before the audit
+    ("2026-01-05T17:00:00Z", "2026-01-05T16:00:00Z", True),
+    ("", "2026-01-05T16:00:00Z", True),                        # a plain export has no times
+    ("2026-01-05T15:00:00Z", None, True)])
+def test_a_trade_made_before_the_audit_does_not_follow_it(conn, data, traded_at, issued_at, counts):
+    data.audit("2026-01-05", [{"rec_id": "r1", "account": "MAIN", "symbol": "KO", "action": "buy",
+                               "size_cents": 5000, "reason": "Example."}], issued_at)
+    data.activity("MAIN", "a.csv", [["1/5/2026", "KO", "Buy", "1", "($70.00)", traded_at]])
+    data.prices({"SPY": FLAT, "KO": FLAT})
+    load(conn, data)
+    day = "2026-01-05" if counts else None
+    assert rows(conn, "13_current_advice")[0][7] == day
+    assert rows(conn, "07_follow_through")[0][3] == day
+    assert {r[6] for r in rows(conn, "12_recommendation_outcomes", benchmark="SPY")} == {int(counts)}
+
+
 def test_theme_uses_the_label_of_that_day(conn, data):
     data.activity("MAIN", "a.csv", [["1/5/2026", "MU", "Buy", "1", "($100.00)"]])
     data.prices({"SPY": FLAT, "MU": FLAT})

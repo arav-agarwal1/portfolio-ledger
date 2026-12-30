@@ -16,10 +16,8 @@ WITH calendar AS (
 )
 SELECT e.rec_id, e.audit_day, e.account_id, e.symbol, e.action, h.days AS horizon,
        EXISTS (
-           SELECT 1 FROM orders o
-           WHERE o.account_id = e.account_id AND o.symbol = e.symbol
-             AND o.side = CASE WHEN e.action = 'buy' THEN 'buy' ELSE 'sell' END
-             AND o.filled_at BETWEEN e.audit_day AND date(e.audit_day, '+7 days')
+           SELECT 1 FROM rec_fills f
+           WHERE f.rec_id = e.rec_id AND f.filled_at <= date(e.audit_day, '+7 days')
        ) AS followed,
        ROUND(100.0 * ((s1.adj_close / s0.adj_close) - (b1.adj_close / b0.adj_close))
              * CASE WHEN e.action = 'buy' THEN 1 ELSE -1 END, 2) AS edge_pct
