@@ -45,7 +45,7 @@ def account_series(conn, benchmark):
 
 def theme_mix(conn, day):
     mix = defaultdict(lambda: defaultdict(int))
-    for r in run_query(conn, "11_theme_exposure"):
+    for r in run_query(conn, "10_theme_exposure"):
         if r["day"] == day and r["value_cents"]:
             for name in ("ALL", r["account_id"]):
                 mix[name][r["theme"]] += r["value_cents"]
@@ -56,7 +56,7 @@ def collect(conn, benchmark):
     as_of = conn.execute("SELECT MAX(day) FROM fact_account_daily").fetchone()[0]
     if as_of is None:
         raise ValueError("no activity on or before the last benchmark price")
-    outcomes = [dict(r) for r in run_query(conn, "13_recommendation_outcomes", benchmark=benchmark)]
+    outcomes = [dict(r) for r in run_query(conn, "12_recommendation_outcomes", benchmark=benchmark)]
     advised = conn.execute("SELECT COUNT(*) FROM recommendations WHERE action <> 'hold'").fetchone()[0]
     acted = sum(r["first_fill_day"] is not None for r in run_query(conn, "07_follow_through"))
     return {
@@ -66,8 +66,8 @@ def collect(conn, benchmark):
         "themes": theme_mix(conn, as_of),
         "realized": {r["account_id"]: r["cents"] for r in conn.execute(
             "SELECT account_id, SUM(realized_cents) AS cents FROM orders WHERE side = 'sell' GROUP BY account_id")},
-        "wash_sales": [dict(r) for r in run_query(conn, "09_wash_sales")],
-        "differences": [dict(r) for r in run_query(conn, "12_reconciliation")],
+        "advice": [dict(r) for r in run_query(conn, "13_current_advice")],
+        "differences": [dict(r) for r in run_query(conn, "11_reconciliation")],
         "snapshots": conn.execute("SELECT COUNT(DISTINCT account_id) FROM raw_positions").fetchone()[0],
         "issues": [dict(r) for r in run_query(conn, "08_data_quality")],
         "advised": advised,
@@ -90,6 +90,13 @@ def print_report(r):
         print(f"  {name:<9}{dollars(s['value'][-1]):>12}{dollars(s['contributed'][-1]):>12}"
               f"{100 * (s['twr'][-1] / s['twr'][0] - 1):>8.1f}%{100 * (s['bench'][-1] - 1):>8.1f}%{dollars(realized):>12}")
 
+    if r["advice"]:
+        print(f"\nWhat to do (audit of {r['advice'][0]['audit_day']})")
+    for a in r["advice"]:
+        size = "" if a["size_cents"] is None else f" about {dollars(a['size_cents'])}"
+        state = f"done {a['done_day']}" if a["done_day"] else f"first advised {a['first_advised']}"
+        print(f"  {a['action'].upper():<5}{a['symbol']}{size} ({state}): {a['reason']}")
+
     print("\nAdvice scorecard")
     if r["advised"]:
         print(f"  Followed {r['acted']} of {r['advised']} recommendations within 7 days")
@@ -97,13 +104,6 @@ def print_report(r):
         caveat = "" if g["n"] >= r["enough"] else "  (too few to tell)"
         print(f"  {g['horizon']:>2} days, {'followed' if g['followed'] else 'ignored ':<8}  n={g['n']:<4}"
               f"beat {r['benchmark']} {g['hit_pct']:.0f}% of the time, average edge {g['avg_edge_pct']:+.2f}%{caveat}")
-
-    print(f"\nPossible wash sales: {len(r['wash_sales'])}")
-    for w in r["wash_sales"][:5]:
-        print(f"  {w['symbol']} sold {w['sell_day']} in {w['sell_account']} at {dollars(w['loss_cents'])}, "
-              f"bought {w['buy_day']} in {w['buy_account']}")
-    if len(r["wash_sales"]) > 5:
-        print(f"  ... and {len(r['wash_sales']) - 5} more (see the dashboard)")
 
     if not r["snapshots"]:
         print("\nReconciliation: no broker snapshot loaded, so positions are unchecked")

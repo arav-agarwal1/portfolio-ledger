@@ -90,6 +90,17 @@ CREATE TABLE IF NOT EXISTS recommendations (
     size_cents INTEGER CHECK (size_cents IS NULL OR size_cents >= 0)
 );
 
+-- What the newest audit says right now. Replaced on every load, unlike the table above.
+CREATE TABLE IF NOT EXISTS current_advice (
+    rec_id     TEXT PRIMARY KEY,
+    audit_day  TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES dim_account (account_id),
+    symbol     TEXT NOT NULL,
+    action     TEXT NOT NULL CHECK (action IN ('buy', 'sell', 'trim', 'hold')),
+    size_cents INTEGER,
+    reason     TEXT NOT NULL
+);
+
 -- ---------- derived: rebuilt from the facts on every run ----------
 CREATE TABLE IF NOT EXISTS fact_lot_match (
     sell_key       TEXT NOT NULL REFERENCES fact_activity (activity_key),

@@ -107,6 +107,7 @@ def load_audit(conn, path):
     if match is None:
         raise ValueError(f"{path.name}: no RECS_JSON block")
     audit = json.loads(match.group(1))
+    conn.execute("DELETE FROM current_advice")  # files load in date order, so the newest audit wins
     for r in audit["recs"]:
         # A rec is judged as it was first written, so a later edit must not replace it.
         # A carried-over rec keeps its first audit_day because files load in date order.
@@ -114,6 +115,9 @@ def load_audit(conn, path):
             """INSERT INTO recommendations (rec_id, audit_day, account_id, symbol, action, size_cents)
                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (rec_id) DO NOTHING""",
             (r["rec_id"], audit["audit_day"], r["account"], r["symbol"], r["action"], r.get("size_cents")))
+        conn.execute("INSERT INTO current_advice VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (r["rec_id"], audit["audit_day"], r["account"], r["symbol"], r["action"],
+                      r.get("size_cents"), r.get("reason", "")))
 
 
 def load_all(conn, data):

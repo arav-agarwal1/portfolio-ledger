@@ -24,6 +24,10 @@ SYMBOLS = {
 }
 SPLIT_SYMBOL, SPLIT_DAY, SPLIT_RATIO = "CHPX", dt.date(2026, 6, 10), 4
 DIVIDENDS = {("DVDY", dt.date(2026, m, 16)): 0.24 for m in (3, 6, 9, 12)}
+REASONS = {"buy": "Made-up case for buying: sales are growing and the price is fair.",
+           "sell": "Made-up case for selling: the outlook got worse and there are better uses for the money.",
+           "trim": "Made-up case for trimming: it has grown into too much of the account.",
+           "hold": "Made-up case for waiting: earnings are close, so don't add yet."}
 HEADER = ["Activity Date", "Process Date", "Settle Date", "Instrument", "Description",
           "Trans Code", "Quantity", "Price", "Amount"]
 
@@ -123,7 +127,7 @@ def simulate(rng, days, closes):
             for s in rng.sample(stocks, 2):
                 action = rng.choice(["sell", "trim", "hold"]) if s in held and rng.random() < 0.5 else "buy"
                 recs.append({"rec_id": f"{day}-{s}-{action}", "account": "MAIN", "symbol": s, "action": action,
-                             "size_cents": None if action == "hold" else 9_000, "reason": "Synthetic example."})
+                             "size_cents": None if action == "hold" else 9_000, "reason": REASONS[action]})
                 if action != "hold" and rng.random() < 0.45 and i + 4 < len(days):
                     pending.append((days[i + rng.randint(1, 4)], s, action))
             audits.append((day, recs))

@@ -10,6 +10,12 @@ My audits only started in December 2026, so there's no verdict yet. The pipeline
 
 Everything shown here is made-up data. My real exports never go in this repo.
 
+## The weekly audit
+
+Every Monday a scheduled AI agent reads my account, checks the news, and asks two questions. Is there anything I own that I wouldn't buy today? And where should new money go? It compares at least 8 candidates against just buying a broad fund, then writes down what to buy or sell, how much, and why.
+
+Those go at the top of the dashboard, with whether I've done each one yet. The agent is told to only read. I make every trade myself.
+
 ## Try it
 
 You need Python 3.11+ (with SQLite 3.39 or newer). Nothing else to install.
@@ -35,12 +41,14 @@ flowchart LR
   B[Broker snapshot] --> C{Reconcile}
   F --> C
   W[Weekly audits] --> S[Scorecard]
+  W --> T[What to do this week]
   L --> O[Report and dashboard]
   D --> O
   C --> O
   P --> S
   F --> S
   S --> O
+  T --> O
 ```
 
 | Step | Code |
@@ -50,7 +58,7 @@ flowchart LR
 | Match sells to the oldest shares | `ledger/lots.py` |
 | Daily positions, value and cash flows | `ledger/build.py` |
 | Time-weighted return | `ledger/returns.py` |
-| Reconciliation, wash sales, themes, scoring | `sql/` |
+| Reconciliation, themes, current advice, scoring | `sql/` |
 
 ## Choices I'd defend
 
@@ -90,7 +98,6 @@ python -m ledger run
 
 - Exports have dates but no times, so it assumes buys come before sells on the same day.
 - No options, share transfers, mergers or reverse splits. They land in `rejects`.
-- The wash-sale list is a flag to go check, not tax advice.
 - Advice from the same week tends to move together, so the real sample is smaller than the count.
 
 ## If this had to scale

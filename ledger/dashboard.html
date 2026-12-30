@@ -30,6 +30,7 @@ svg text{fill:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums}
 table{border-collapse:collapse;width:100%;margin-top:10px;font-size:14px;font-variant-numeric:tabular-nums}
 th{font-weight:500;color:var(--ink2);text-align:left}th,td{padding:7px 14px 7px 0;border-bottom:1px solid var(--grid);white-space:nowrap}
 td.wrap{white-space:normal}.num{text-align:right}
+.todo{padding:10px 0;border-top:1px solid var(--grid);margin-top:10px}
 .bar{height:14px;border-radius:0 4px 4px 0;background:var(--s1);min-width:2px}
 </style>
 </head>
@@ -37,6 +38,7 @@ td.wrap{white-space:normal}.num{text-align:right}
 <main>
 <h1>Portfolio ledger</h1>
 <p class="sub" id="asof"></p>
+<section class="card" style="margin-top:16px"><h2>What to do this week</h2><p class="sub" id="adviceSub"></p><div id="advice"></div></section>
 <div class="filters">
   <label>Period <select id="range"><option value="0">All</option><option value="21">Last month</option><option value="63">Last 3 months</option><option value="126">Last 6 months</option></select></label>
   <label>Account <select id="account"></select></label>
@@ -49,7 +51,6 @@ td.wrap{white-space:normal}.num{text-align:right}
   <section class="card"><h2>Invested value by theme</h2><p class="sub">Latest day, using the labels in force that day.</p><div class="scroll" id="themes"></div></section>
   <section class="card"><h2>Ledger vs broker</h2><p class="sub" id="diffSub"></p><div class="scroll" id="diffs"></div></section>
 </div>
-<section class="card"><h2>Possible wash sales</h2><p class="sub">A loss with the same symbol bought within 30 days, in any account. For review, not tax advice.</p><div class="scroll" id="wash"></div></section>
 <section class="card"><h2>Data notes</h2><div class="scroll" id="issues"></div></section>
 </main>
 <script>
@@ -175,11 +176,6 @@ function render() {
     {name: "Account", get: r => r.account_id}, {name: "Symbol", get: r => r.symbol},
     {name: "Ledger", num: true, get: r => shares(r.ledger_micro)}, {name: "Broker", num: true, get: r => shares(r.broker_micro)},
   ], diffs, R.snapshots ? "Every position matches." : "");
-  table("wash", [
-    {name: "Symbol", get: r => r.symbol}, {name: "Sold", get: r => `${r.sell_day}, ${r.sell_account}`},
-    {name: "Loss", num: true, get: r => money(r.loss_cents)}, {name: "Bought", get: r => `${r.buy_day}, ${r.buy_account}`},
-    {name: "Days apart", num: true, get: r => Math.abs(r.day_gap)},
-  ], R.wash_sales.filter(r => account === "ALL" || r.sell_account === account || r.buy_account === account), "None found.");
   table("issues", [
     {name: "Account", get: r => r.account_id}, {name: "Symbol", get: r => r.symbol || ""}, {name: "Note", wrap: true, get: r => r.issue},
   ], mine(R.issues), "Nothing to report.");
@@ -187,6 +183,12 @@ function render() {
 
 $("asof").textContent = `As of ${R.as_of}` + (R.synthetic ? ". Demo: every symbol, price, trade and recommendation here is made up." : "");
 for (const name of Object.keys(R.series)) $("account").append(el("option", {value: name}, name === "ALL" ? "All accounts" : name));
+$("adviceSub").textContent = R.advice.length ? `From the audit of ${R.advice[0].audit_day}. Ideas to weigh, not orders.` : "";
+$("advice").replaceChildren(...R.advice.map(r => el("div", {class: "todo"},
+  el("b", {}, `${r.action[0].toUpperCase() + r.action.slice(1)} ${r.symbol}` + (r.size_cents === null ? "" : `, about ${money(r.size_cents, 0)}`)),
+  el("div", {}, r.reason),
+  el("div", {class: "sub"}, r.done_day ? `Done ${r.done_day}` : `${r.action === "hold" ? "Since" : "Open since"} ${r.first_advised}`))));
+if (!R.advice.length) $("advice").append(el("p", {class: "sub"}, "Nothing to do."));
 $("scoreSub").textContent = R.advised
   ? `Followed ${R.acted} of ${R.advised} recommendations within 7 days. Covers all advice, whatever the filters say. Edge is the move against ${R.benchmark} in the direction advised.`
   : "No recommendations loaded.";

@@ -58,17 +58,20 @@ def test_reconciliation_uses_the_latest_load_and_finds_both_sides(conn, data):
         ["2026-01-06", "MAIN", "MU", "2", "2026-01-06 19:00"],   # the rerun is right
         ["2026-01-06", "MAIN", "GIFT", "1", "2026-01-06 19:00"]])
     load(conn, data)
-    assert rows(conn, "12_reconciliation") == [("MAIN", "GIFT", 0, 1_000_000), ("MAIN", "KO", 1_000_000, 0)]
+    assert rows(conn, "11_reconciliation") == [("MAIN", "GIFT", 0, 1_000_000), ("MAIN", "KO", 1_000_000, 0)]
 
 
-def test_wash_sale_looks_across_accounts_but_not_at_the_shares_sold(conn, data):
-    data.activity("MAIN", "a.csv", [["1/5/2026", "MU", "Buy", "1", "($90.00)"], ["1/20/2026", "MU", "Sell", "1", "$80.00"]])
-    data.prices({"SPY": FLAT})
+def test_current_advice_comes_from_the_newest_audit_and_shows_what_is_done(conn, data):
+    rec = {"account": "MAIN", "size_cents": 5000, "reason": "Example."}
+    mu = {**rec, "rec_id": "r1", "symbol": "MU", "action": "sell"}
+    data.audit("2026-01-05", [mu, {**rec, "rec_id": "r2", "symbol": "KO", "action": "buy"}])
+    data.audit("2026-01-12", [mu, {**rec, "rec_id": "r3", "symbol": "SPY", "action": "buy"}])
+    data.activity("MAIN", "a.csv", [["1/5/2026", "MU", "Buy", "1", "($100.00)"], ["1/13/2026", "SPY", "Buy", "1", "($100.00)"]])
+    data.prices({"SPY": FLAT, "MU": FLAT})
     load(conn, data)
-    assert rows(conn, "09_wash_sales") == []  # its own purchase doesn't count
-    data.activity("SLEEVE", "b.csv", [["1/28/2026", "MU", "Buy", "1", "($81.00)"]])
-    load(conn, data)
-    assert rows(conn, "09_wash_sales") == [("2026-01-20", "MAIN", "MU", -1000, "2026-01-28", "SLEEVE", 8)]
+    got = [(r[1], r[2], r[6], r[7]) for r in rows(conn, "13_current_advice")]
+    assert got == [("MU", "sell", "2026-01-05", None),       # repeated, still open; buying it doesn't count
+                   ("SPY", "buy", "2026-01-12", "2026-01-13")]  # KO dropped out of the newest audit
 
 
 def test_theme_uses_the_label_of_that_day(conn, data):
@@ -77,7 +80,7 @@ def test_theme_uses_the_label_of_that_day(conn, data):
     data.table("themes.csv", ["symbol", "theme", "effective_day"],
                [["MU", "non_ai", "2000-01-01"], ["MU", "ai", "2026-01-10"]])
     load(conn, data)
-    theme = {r[1]: r[2] for r in rows(conn, "11_theme_exposure")}
+    theme = {r[1]: r[2] for r in rows(conn, "10_theme_exposure")}
     assert len(theme) == len(FLAT)  # every day has exactly one label
     assert theme["2026-01-09"] == "non_ai" and theme["2026-01-10"] == "ai"
 
@@ -92,7 +95,7 @@ def test_outcome_enters_after_the_audit_and_flips_sign_for_a_sell(conn, data):
         {"rec_id": "r3", "account": "MAIN", "symbol": "MU", "action": "hold", "size_cents": None}])
     data.audit(days[-3], [{"rec_id": "r4", "account": "MAIN", "symbol": "MU", "action": "buy", "size_cents": 1}])
     load(conn, data)
-    got = {(r[0], r[5]): r[7] for r in rows(conn, "13_recommendation_outcomes", benchmark="SPY")}
+    got = {(r[0], r[5]): r[7] for r in rows(conn, "12_recommendation_outcomes", benchmark="SPY")}
     assert got == {("r1", 5): 5.0, ("r1", 20): 5.0, ("r2", 5): -5.0, ("r2", 20): -5.0,
                    ("r4", 5): None, ("r4", 20): None}  # too recent to judge
 
