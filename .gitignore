@@ -1,0 +1,9 @@
+# Real brokerage data never goes into git.
+data/
+*.db
+
+build/
+__pycache__/
+.pytest_cache/
+.venv/
+.DS_Store
