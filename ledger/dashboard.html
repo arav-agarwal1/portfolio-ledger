@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portfolio ledger</title>
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.1);--s1:#257de0;--s2:#f47230}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,.1);--s1:#338ced;--s2:#e76624}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:26px;margin:0}h2{font-size:17px;margin:0 0 2px}
+p{margin:0}.sub{color:var(--ink2);font-size:14px}
+.filters{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0}
+.filters label{color:var(--ink2);font-size:13px;display:flex;gap:6px;align-items:center}
+select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:6px 8px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-bottom:16px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px;margin-bottom:16px}
+.tiles .card{margin:0}.tiles b{display:block;font-size:26px;font-weight:600;line-height:1.25}
+@media (max-width:480px){.tiles{grid-template-columns:1fr 1fr}.tiles .card{padding:12px 14px}.tiles b{font-size:20px}}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:16px}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--ink2);margin:8px 0 4px}
+.key{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.plot{position:relative}svg{display:block;width:100%;height:260px}svg:focus-visible{outline:2px solid var(--s1)}
+svg text{fill:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums}
+.tip{position:absolute;top:0;pointer-events:none;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.14);padding:8px 10px;font-size:13px;white-space:nowrap}
+.tip div:first-child{color:var(--ink2)}.tip span{color:var(--ink2)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;margin-top:10px;font-size:14px;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--ink2);text-align:left}th,td{padding:7px 14px 7px 0;border-bottom:1px solid var(--grid);white-space:nowrap}
+td.wrap{white-space:normal}.num{text-align:right}
+.bar{height:14px;border-radius:0 4px 4px 0;background:var(--s1);min-width:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Portfolio ledger</h1>
+<p class="sub" id="asof"></p>
+<div class="filters">
+  <label>Period <select id="range"><option value="0">All</option><option value="21">Last month</option><option value="63">Last 3 months</option><option value="126">Last 6 months</option></select></label>
+  <label>Account <select id="account"></select></label>
+</div>
+<div class="tiles" id="tiles"></div>
+<section class="card"><h2>Value and money added</h2><p class="sub">The gap between the lines is the gain or loss in dollars.</p><div id="value"></div></section>
+<section class="card"><h2 id="twrTitle"></h2><p class="sub">Growth of $100 over the period, with the effect of deposits removed.</p><div id="twr"></div></section>
+<section class="card"><h2>Did the advice help?</h2><p class="sub" id="scoreSub"></p><div class="scroll" id="score"></div></section>
+<div class="two">
+  <section class="card"><h2>Invested value by theme</h2><p class="sub">Latest day, using the labels in force that day.</p><div class="scroll" id="themes"></div></section>
+  <section class="card"><h2>Ledger vs broker</h2><p class="sub" id="diffSub"></p><div class="scroll" id="diffs"></div></section>
+</div>
+<section class="card"><h2>Possible wash sales</h2><p class="sub">A loss with the same symbol bought within 30 days, in any account. For review, not tax advice.</p><div class="scroll" id="wash"></div></section>
+<section class="card"><h2>Data notes</h2><div class="scroll" id="issues"></div></section>
+</main>
+<script>
+const R = __RESULTS__;
+const $ = id => document.getElementById(id);
+const money = (c, digits = 2) => (c < 0 ? "-$" : "$") + (Math.abs(c) / 100).toLocaleString("en-US", {minimumFractionDigits: digits, maximumFractionDigits: digits});
+const pct = (x, digits = 1) => (x > 0 ? "+" : "") + x.toFixed(digits) + "%";
+const shares = q => String(q / 1e6);
+
+function el(tag, attrs = {}, ...children) {
+  const svg = ["svg", "path", "line", "text", "circle", "g"].includes(tag);
+  const node = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+
+function table(target, columns, rows, empty) {
+  const box = $(target);
+  if (!rows.length) { box.replaceChildren(el("p", {class: "sub"}, empty)); return; }
+  const cls = c => c.num ? {class: "num"} : c.wrap ? {class: "wrap"} : {};
+  box.replaceChildren(el("table", {},
+    el("thead", {}, el("tr", {}, ...columns.map(c => el("th", cls(c), c.name)))),
+    el("tbody", {}, ...rows.map(r => el("tr", {}, ...columns.map(c => el("td", cls(c), c.get(r))))))));
+}
+
+function niceTicks(lo, hi) {
+  const raw = (hi - lo) / 4 || 1, base = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * base).find(s => s >= raw);
+  const ticks = [];
+  for (let t = Math.floor(lo / step) * step; t < hi + step; t += step) ticks.push(t);
+  return ticks;
+}
+
+function lineChart(target, days, lines, format) {
+  const box = $(target), W = Math.max(300, box.clientWidth), H = 260, L = 62, Rt = 12, T = 10, B = 26;
+  const all = lines.flatMap(l => l.data), ticks = niceTicks(Math.min(...all), Math.max(...all));
+  const y0 = ticks[0], y1 = ticks[ticks.length - 1];
+  const x = i => L + (W - L - Rt) * (days.length > 1 ? i / (days.length - 1) : 0.5);
+  const y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, tabindex: 0, role: "img",
+    "aria-label": lines.map(l => `${l.name}: ${format(l.data[l.data.length - 1])}`).join(", ") + ". Use the arrow keys to read each day."});
+  for (const t of ticks) svg.append(
+    el("line", {x1: L, x2: W - Rt, y1: y(t), y2: y(t), stroke: "var(--grid)"}),
+    el("text", {x: L - 8, y: y(t) + 4, "text-anchor": "end"}, format(t, 0)));
+  const n = Math.min(days.length, W < 520 ? 3 : 6);
+  for (let k = 0; k < n; k++) {
+    const i = n > 1 ? Math.round(k * (days.length - 1) / (n - 1)) : 0;
+    const label = new Date(days[i] + "T12:00").toLocaleDateString("en-US", {month: "short", day: "numeric"});
+    svg.append(el("text", {x: x(i), y: H - 6, "text-anchor": n > 1 && k === 0 ? "start" : k === n - 1 ? "end" : "middle"}, label));
+  }
+  for (const l of lines) svg.append(el("path", {fill: "none", stroke: l.color, "stroke-width": 2, "stroke-linejoin": "round",
+    d: l.data.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join("")}));
+
+  const cross = el("line", {y1: T, y2: H - B, stroke: "var(--axis)"});
+  const dots = lines.map(l => el("circle", {r: 4, fill: l.color, stroke: "var(--surface)", "stroke-width": 2}));
+  const hover = el("g", {visibility: "hidden"}, cross, ...dots);
+  svg.append(hover);
+  const tip = el("div", {class: "tip", hidden: ""});
+  let at = days.length - 1;
+  const show = i => {
+    at = Math.max(0, Math.min(days.length - 1, i));
+    cross.setAttribute("x1", x(at)); cross.setAttribute("x2", x(at));
+    dots.forEach((d, k) => { d.setAttribute("cx", x(at)); d.setAttribute("cy", y(lines[k].data[at])); });
+    hover.setAttribute("visibility", "visible");
+    tip.replaceChildren(el("div", {}, days[at]), ...lines.map(l =>
+      el("div", {}, el("i", {class: "key", style: `background:${l.color}`}), el("b", {}, format(l.data[at])), " ", el("span", {}, l.name))));
+    tip.hidden = false;
+    const left = x(at) + 12;
+    tip.style.left = (left + tip.offsetWidth > W ? x(at) - 12 - tip.offsetWidth : left) + "px";
+  };
+  const hide = () => { hover.setAttribute("visibility", "hidden"); tip.hidden = true; };
+  svg.addEventListener("pointermove", e => {
+    const px = e.clientX - svg.getBoundingClientRect().left;
+    show(Math.round((px - L) / (W - L - Rt) * (days.length - 1)));
+  });
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("focus", () => show(at));
+  svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", e => {
+    const move = {ArrowLeft: -1, ArrowRight: 1}[e.key];
+    if (move) { e.preventDefault(); show(at + move); }
+  });
+  box.replaceChildren(
+    el("div", {class: "legend"}, ...lines.map(l => el("span", {}, el("i", {class: "key", style: `background:${l.color}`}), l.name))),
+    el("div", {class: "plot"}, svg, tip));
+}
+
+function render() {
+  const account = $("account").value, s = R.series[account], keep = Number($("range").value);
+  const from = keep ? Math.max(0, s.days.length - 1 - keep) : 0;
+  const cut = a => a.slice(from), rebase = a => cut(a).map(v => 100 * v / a[from]);
+  const days = cut(s.days), value = cut(s.value), added = cut(s.contributed), twr = rebase(s.twr), bench = rebase(s.bench);
+  const last = a => a[a.length - 1];
+  const mine = rows => account === "ALL" ? rows : rows.filter(r => r.account_id === account);
+  const ours = last(twr) - 100, theirs = last(bench) - 100;
+
+  $("tiles").replaceChildren(...[
+    ["Value", money(last(value))],
+    ["Gain over the period", money(last(value) - last(added) - (from ? value[0] - added[0] : 0))],
+    ["Return", pct(ours)],
+    [`${R.benchmark} return`, pct(theirs)],
+  ].map(([name, v]) => el("div", {class: "card"}, el("span", {class: "sub"}, name), el("b", {}, v))));
+
+  lineChart("value", days, [{name: "Value", data: value, color: "var(--s1)"}, {name: "Money added", data: added, color: "var(--s2)"}], money);
+  const gap = Math.abs(ours - theirs).toFixed(1);
+  $("twrTitle").textContent = `Return was ${gap} points ${ours >= theirs ? "ahead of" : "behind"} ${R.benchmark}`;
+  lineChart("twr", days, [{name: "Portfolio", data: twr, color: "var(--s1)"}, {name: R.benchmark, data: bench, color: "var(--s2)"}],
+    (v, digits = 1) => "$" + v.toFixed(digits));
+
+  const themes = Object.entries(R.themes[account] || {}).sort((a, b) => b[1] - a[1]);
+  const total = themes.reduce((t, [, v]) => t + v, 0);
+  table("themes", [
+    {name: "Theme", get: r => r[0]},
+    {name: "Share", num: true, get: r => (100 * r[1] / total).toFixed(1) + "%"},
+    {name: "", get: r => el("div", {class: "bar", style: `width:${(150 * r[1] / total).toFixed(0)}px`})},
+    {name: "Value", num: true, get: r => money(r[1])},
+  ], themes, "Nothing invested.");
+  const diffs = mine(R.differences);
+  $("diffSub").textContent = !R.snapshots ? "No broker snapshot loaded, so positions are unchecked."
+    : diffs.length ? "Share counts that don't match the broker's latest snapshot." : "";
+  table("diffs", [
+    {name: "Account", get: r => r.account_id}, {name: "Symbol", get: r => r.symbol},
+    {name: "Ledger", num: true, get: r => shares(r.ledger_micro)}, {name: "Broker", num: true, get: r => shares(r.broker_micro)},
+  ], diffs, R.snapshots ? "Every position matches." : "");
+  table("wash", [
+    {name: "Symbol", get: r => r.symbol}, {name: "Sold", get: r => `${r.sell_day}, ${r.sell_account}`},
+    {name: "Loss", num: true, get: r => money(r.loss_cents)}, {name: "Bought", get: r => `${r.buy_day}, ${r.buy_account}`},
+    {name: "Days apart", num: true, get: r => Math.abs(r.day_gap)},
+  ], R.wash_sales.filter(r => account === "ALL" || r.sell_account === account || r.buy_account === account), "None found.");
+  table("issues", [
+    {name: "Account", get: r => r.account_id}, {name: "Symbol", get: r => r.symbol || ""}, {name: "Note", wrap: true, get: r => r.issue},
+  ], mine(R.issues), "Nothing to report.");
+}
+
+$("asof").textContent = `As of ${R.as_of}` + (R.synthetic ? ". Demo: every symbol, price, trade and recommendation here is made up." : "");
+for (const name of Object.keys(R.series)) $("account").append(el("option", {value: name}, name === "ALL" ? "All accounts" : name));
+$("scoreSub").textContent = R.advised
+  ? `Followed ${R.acted} of ${R.advised} recommendations within 7 days. Covers all advice, whatever the filters say. Edge is the move against ${R.benchmark} in the direction advised.`
+  : "No recommendations loaded.";
+table("score", [
+  {name: "After", get: r => `${r.horizon} trading days`}, {name: "Advice was", get: r => r.followed ? "followed" : "ignored"},
+  {name: "Judged", num: true, get: r => r.n}, {name: `Beat ${R.benchmark}`, num: true, get: r => r.hit_pct.toFixed(0) + "%"},
+  {name: "Average edge", num: true, get: r => pct(r.avg_edge_pct, 2)}, {name: "", get: r => r.n < R.enough ? "too few to tell" : ""},
+], R.scorecard, "None old enough to judge yet.");
+$("range").onchange = $("account").onchange = render;
+let width = innerWidth;
+addEventListener("resize", () => { if (innerWidth !== width) { width = innerWidth; render(); } });
+render();
+</script>
+</body>
+</html>
